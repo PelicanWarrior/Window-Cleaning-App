@@ -445,7 +445,7 @@ function CustomerList({ user, isGuest = false, onRequireAuth }) {
           query = query.order('Route', { ascending: true })
           break
         case 'Outstanding':
-          query = query.order('Outstanding', { ascending: false })
+          query = query.order('Outstanding', { ascending: false, nullsFirst: false })
           break
         case 'Customer Name':
           query = query.order('CustomerName', { ascending: true })
