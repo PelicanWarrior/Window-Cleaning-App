@@ -50,6 +50,9 @@ function CreateInvoiceModal({ user, ownerUserId, isOwner, onClose, onSaved }) {
   const [customerQuery, setCustomerQuery] = useState('')
   const [customerOptions, setCustomerOptions] = useState([])
   const [selectedCustomer, setSelectedCustomer] = useState(null)
+  const [propertyServices, setPropertyServices] = useState([])
+  const [servicesLoading, setServicesLoading] = useState(false)
+  const [servicesError, setServicesError] = useState('')
   const [externalName, setExternalName] = useState('')
   const [externalAddress, setExternalAddress] = useState('')
   const [externalClientOptions, setExternalClientOptions] = useState([])
@@ -118,6 +121,33 @@ function CreateInvoiceModal({ user, ownerUserId, isOwner, onClose, onSaved }) {
   }, [customerQuery, ownerUserId, isOwner, user?.id])
 
   useEffect(() => {
+    if (!selectedCustomer) return
+
+    let active = true
+    async function loadPropertyServices() {
+      setServicesLoading(true)
+      setServicesError('')
+      try {
+        const { data, error: fetchError } = await supabase
+          .from('CustomerPrices')
+          .select('id, Service, Price')
+          .eq('CustomerID', selectedCustomer.id)
+        if (fetchError) throw fetchError
+        if (active) setPropertyServices(data || [])
+      } catch (fetchError) {
+        if (active) {
+          console.error('Error fetching property services:', fetchError)
+          setServicesError('Unable to load property services. You can still add a custom item.')
+        }
+      } finally {
+        if (active) setServicesLoading(false)
+      }
+    }
+    loadPropertyServices()
+    return () => { active = false }
+  }, [selectedCustomer])
+
+  useEffect(() => {
     async function searchExternalClients() {
       if (mode !== 'external') {
         setExternalClientOptions([])
@@ -149,6 +179,28 @@ function CreateInvoiceModal({ user, ownerUserId, isOwner, onClose, onSaved }) {
 
   const addItemRow = () => setItems((prev) => [...prev, { Service: '', Price: '' }])
   const removeItemRow = (index) => setItems((prev) => prev.filter((_, i) => i !== index))
+
+  const clearPropertyServices = () => {
+    setPropertyServices([])
+    setServicesLoading(false)
+    setServicesError('')
+    setItems((prev) => prev.map((item) => (
+      item.choice?.startsWith('service:') ? { Service: '', Price: '' } : item
+    )))
+  }
+
+  const selectItemService = (index, choice) => {
+    if (choice.startsWith('service:')) {
+      const service = propertyServices.find((entry) => `service:${entry.id}` === choice)
+      if (!service) {
+        setServicesError('The selected service is no longer available. Please choose another item.')
+        return
+      }
+      updateItem(index, { choice, Service: service.Service, Price: service.Price == null ? '' : String(service.Price) })
+    } else {
+      updateItem(index, { choice, Service: '', Price: '' })
+    }
+  }
 
   const total = items.reduce((sum, it) => sum + (parseFloat(it.Price) || 0), 0)
 
@@ -276,6 +328,7 @@ function CreateInvoiceModal({ user, ownerUserId, isOwner, onClose, onSaved }) {
               placeholder="Search by customer name..."
               value={selectedCustomer ? selectedCustomer.CustomerName : customerQuery}
               onChange={(e) => {
+                if (selectedCustomer) clearPropertyServices()
                 setSelectedCustomer(null)
                 setCustomerQuery(e.target.value)
               }}
@@ -368,17 +421,47 @@ function CreateInvoiceModal({ user, ownerUserId, isOwner, onClose, onSaved }) {
         </div>
 
         <div className="invoice-items" style={{ marginTop: '16px' }}>
+          {mode === 'property' && servicesError && (
+            <div role="alert" style={{ color: '#b42318' }}>{servicesError}</div>
+          )}
           {items.map((it, idx) => (
             <div className="invoice-item-row" key={idx}>
               <div className="invoice-field">
                 {idx === 0 && <label>Service</label>}
-                <input
-                  type="text"
-                  placeholder="Service"
-                  value={it.Service}
-                  onChange={(e) => updateItem(idx, { Service: e.target.value })}
-                  style={inputStyle}
-                />
+                {mode === 'property' ? (
+                  <>
+                    <select
+                      aria-label={`Service for item ${idx + 1}`}
+                      value={it.choice || ''}
+                      onChange={(e) => selectItemService(idx, e.target.value)}
+                      style={inputStyle}
+                    >
+                      <option value="">{servicesLoading ? 'Loading services...' : 'Select a service'}</option>
+                      {propertyServices.map((service) => (
+                        <option key={service.id} value={`service:${service.id}`}>{service.Service}</option>
+                      ))}
+                      <option value="custom">Add Custom Item</option>
+                    </select>
+                    {it.choice === 'custom' && (
+                      <input
+                        type="text"
+                        aria-label={`Custom service for item ${idx + 1}`}
+                        placeholder="Service"
+                        value={it.Service}
+                        onChange={(e) => updateItem(idx, { Service: e.target.value })}
+                        style={{ ...inputStyle, marginTop: '4px' }}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <input
+                    type="text"
+                    placeholder="Service"
+                    value={it.Service}
+                    onChange={(e) => updateItem(idx, { choice: 'custom', Service: e.target.value })}
+                    style={inputStyle}
+                  />
+                )}
               </div>
               <div className="invoice-field">
                 {idx === 0 && <label>Price</label>}
